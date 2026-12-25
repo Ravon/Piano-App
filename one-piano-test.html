@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ONE piano connection test</title>
+<style>
+:root{
+  /* layout: one narrow column of numbered steps, with an 88-key strip pinned on top */
+  --bg:#f1f3f6; --panel:#ffffff; --ink:#15181d; --muted:#5a6170; --line:#d4d8e0;
+  --led:#d42a2a; --led-blue:#2460d6; --press:#17804a; --warn:#9a5600;
+  --key-white:#fbfbfc; --key-black:#1a1c21;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#0f1115; --panel:#181b21; --ink:#eceef2; --muted:#9aa2b2; --line:#2b303a;
+    --led:#ff5a50; --led-blue:#6fa2ff; --press:#55cf8c; --warn:#f0b45c;
+    --key-white:#e4e6ea; --key-black:#08090b;
+    color-scheme:dark;
+  }
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 var(--sans);padding:0 16px 48px}
+main{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+h1{font-size:1.3rem;line-height:1.2;margin:18px 0 4px;text-wrap:balance}
+h2{font-size:1rem;margin:0 0 6px;display:flex;gap:8px;align-items:baseline}
+h2 .n{font:600 .8rem var(--mono);color:var(--muted)}
+p{margin:0 0 8px}
+.sub{color:var(--muted);font-size:.92rem}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{font:600 .78rem var(--mono);padding:4px 8px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--muted)}
+.chip.good{color:var(--press);border-color:var(--press)}
+.chip.bad{color:var(--led);border-color:var(--led)}
+.strip{position:sticky;top:0;z-index:5;background:var(--bg);padding:8px 0 6px;border-bottom:1px solid var(--line)}
+#kb{display:block;width:100%;height:58px;border:1px solid var(--line);border-radius:4px;background:var(--key-black)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;font-size:.8rem;color:var(--muted);margin-top:6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.legend .last{margin-left:auto;font:600 .95rem var(--mono);color:var(--ink)}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+button{font:600 .95rem var(--sans);min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.found{border-color:var(--press);color:var(--press)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid var(--led-blue);outline-offset:2px}
+select,input[type=text]{font:1rem var(--sans);min-height:44px;padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
+label{display:block;font-size:.85rem;color:var(--muted);margin:8px 0 4px}
+.note{font-size:.88rem;color:var(--muted);margin-top:8px}
+.note.warn{color:var(--warn)}
+.lyric{font-size:1.5rem;font-weight:600;letter-spacing:.01em;margin:10px 0 4px;display:flex;flex-wrap:wrap;gap:4px 10px}
+.lyric span{color:var(--muted);border-bottom:3px solid transparent;padding-bottom:2px}
+.lyric span small{display:block;font:600 .7rem var(--mono);color:var(--muted)}
+.lyric span.done{color:var(--press)}
+.lyric span.now{color:var(--ink);border-bottom-color:var(--led)}
+#scanNow{font:600 .9rem var(--mono);margin:10px 0;min-height:2.6em}
+details summary{cursor:pointer;font-weight:600}
+#log{width:100%;height:220px;font:.78rem/1.4 var(--mono);padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);resize:vertical;white-space:pre;overflow:auto}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>ONE piano connection test</h1>
+    <p class="sub">Checks three things over the cord: the phone sees the piano, the piano reports the keys you press, and this page can switch a key light on.</p>
+    <div class="chips">
+      <span class="chip" id="chipMidi">Web MIDI: checking</span>
+      <span class="chip" id="chipSecure">Secure page: checking</span>
+      <span class="chip" id="chipPiano">Piano: not connected</span>
+    </div>
+  </header>
+
+  <div class="strip">
+    <canvas id="kb" aria-label="88-key keyboard showing lit and pressed keys"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--led)"></i>light this page switched on</span>
+      <span><i style="background:var(--press)"></i>key you are pressing</span>
+      <span class="last" id="lastKey">Last key: none yet</span>
+    </div>
+  </div>
+
+  <section>
+    <h2><span class="n">1</span>Connect</h2>
+    <p class="sub">Turn the piano on, plug the cord into the phone, and close The ONE app if it is open. Then tap Connect and allow MIDI access when Chrome asks.</p>
+    <div class="row"><button class="primary" id="btnConnect">Connect to piano</button></div>
+    <label for="outSel">Send lights to</label>
+    <select id="outSel" disabled><option>No MIDI outputs found yet</option></select>
+    <p class="note" id="connNote">Nothing connected yet.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">2</span>Press a key</h2>
+    <p class="sub">Play any key on the piano. It should turn green in the strip at the top, and its name should appear on the right.</p>
+    <p class="note" id="pressNote">Waiting for the first key press.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">3</span>Light a key</h2>
+    <p class="sub">Middle C is the C nearest the centre of the piano. Watch for a light above it.</p>
+    <div class="row">
+      <button data-out id="btnC" disabled>Light middle C</button>
+      <button data-out id="btnCBlue" disabled>Light middle C in blue</button>
+      <button data-out id="btnCOff" disabled>Middle C off</button>
+      <button data-out id="btnSweep" disabled>Run up the keyboard</button>
+      <button data-out id="btnAllOn" disabled>All lights on</button>
+      <button data-out id="btnAllOff" disabled>All lights off</button>
+    </div>
+    <p class="note" id="lightNote">The strip above shows what this page asked for. Only the piano itself can tell you whether the light really came on.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">4</span>Follow the lights</h2>
+    <p class="sub">A seven-note try-out of the real thing. One key lights, the page waits until you play it, then moves on.</p>
+    <div class="lyric" id="lyric" aria-live="polite"></div>
+    <div class="row">
+      <button data-out id="btnDemo" disabled>Start</button>
+      <button data-out id="btnDemoStop" disabled>Stop</button>
+    </div>
+    <p class="note" id="demoNote">This works from key presses alone, so it runs even if the lights do not respond yet.</p>
+  </section>
+
+  <section>
+    <h2><span class="n">5</span>No light in step 3?</h2>
+    <p class="sub">This tries 48 other ways of asking for a light, one every second and a half. Watch the whole keyboard and tap the green button the moment a light appears. Some tries may play a very quiet note.</p>
+    <div id="scanNow">Not running.</div>
+    <div class="row">
+      <button data-out id="btnScan" disabled>Start trying</button>
+      <button data-out class="found" id="btnScanFound" disabled>A light came on</button>
+      <button data-out id="btnScanStop" disabled>Stop</button>
+    </div>
+  </section>
+
+  <section>
+    <details>
+      <summary>Send your own bytes</summary>
+      <label for="rawHex">MIDI message in hex, for example A2 27 01</label>
+      <input type="text" id="rawHex" autocomplete="off" autocapitalize="characters" spellcheck="false" value="A2 27 01">
+      <div class="row" style="margin-top:8px"><button data-out id="btnRaw" disabled>Send</button></div>
+    </details>
+  </section>
+
+  <section>
+    <h2><span class="n">6</span>Log</h2>
+    <p class="sub">Everything sent and received. Copy it and paste it back into the chat so the full app can be built on what your piano really does.</p>
+    <textarea id="log" readonly aria-label="Message log"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button id="btnCopy">Copy log</button>
+      <button id="btnClear">Clear log</button>
+    </div>
+    <p class="note" id="copyNote"></p>
+  </section>
+</main>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const noteName = n => NAMES[n % 12] + (Math.floor(n / 12) - 1);
+const hex = bytes => Array.from(bytes, b => b.toString(16).toUpperCase().padStart(2, '0')).join(' ');
+
+// Light commands, from the Open ONE Piano protocol notes (reverse-engineered, tested there over Bluetooth).
+const LIGHT_STATUS = 0xA2;                       // key pressure on channel 3
+const keyIndex = note => note - 21;              // lowest A on an 88-key piano is 0
+const SYSEX_HELLO   = [0xF0,0x00,0x20,0x2B,0x69,0x00,0x00,0x55,0xF7];
+const SYSEX_ALL_OFF = [0xF0,0x00,0x20,0x2B,0x69,0x16,0x02,0x00,0xF7];
+const SYSEX_ALL_ON  = [0xF0,0x00,0x20,0x2B,0x69,0x16,0x02,0x01,0xF7];
+const MIDDLE_C = 60;
+
+let access = null, out = null, sysexOK = false, portSig = '', greeted = '';
+const lit = new Map();      // note -> colour (1 red, 2 blue)
+const pressed = new Set();
+const lines = [];
+
+function log(text) {
+  const t = new Date();
+  const stamp = [t.getHours(), t.getMinutes(), t.getSeconds()].map(v => String(v).padStart(2, '0')).join(':');
+  lines.push(stamp + '  ' + text);
+  if (lines.length > 600) lines.shift();
+  const box = $('log');
+  box.value = lines.join('\n');
+  box.scrollTop = box.scrollHeight;
+}
+
+function chip(id, text, state) {
+  const c = $(id);
+  c.textContent = text;
+  c.className = 'chip' + (state ? ' ' + state : '');
+}
+
+/* ---------- keyboard strip ---------- */
+const isBlack = n => [1, 3, 6, 8, 10].includes(n % 12);
+function draw() {
+  const c = $('kb'), w = c.clientWidth, h = c.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (!w) return;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  }
+  const g = c.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const cs = getComputedStyle(document.documentElement);
+  const col = name => cs.getPropertyValue(name).trim();
+  const fillFor = (n, base) => pressed.has(n) ? col('--press')
+    : lit.get(n) === 2 ? col('--led-blue') : lit.has(n) ? col('--led') : base;
+  const whites = [];
+  for (let n = 21; n <= 108; n++) if (!isBlack(n)) whites.push(n);
+  const ww = w / whites.length, x = {};
+  whites.forEach((n, i) => {
+    x[n] = i * ww;
+    g.fillStyle = fillFor(n, col('--key-white'));
+    g.fillRect(i * ww + 0.5, 0, ww - 1, h);
+  });
+  for (let n = 22; n <= 107; n++) {
+    if (!isBlack(n)) continue;
+    g.fillStyle = fillFor(n, col('--key-black'));
+    g.fillRect(x[n - 1] + ww * 0.65, 0, ww * 0.7, h * 0.6);
+  }
+  // marker under middle C
+  g.fillStyle = col('--muted');
+  g.beginPath();
+  g.arc(x[MIDDLE_C] + ww / 2, h - 6, Math.max(1.5, ww * 0.22), 0, Math.PI * 2);
+  g.fill();
+}
+window.addEventListener('resize', draw);
+if (window.matchMedia) {
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  if (mq.addEventListener) mq.addEventListener('change', draw);
+}
+
+/* ---------- sending ---------- */
+function send(bytes, what) {
+  if (!out) { log('NOT SENT (no piano selected): ' + hex(bytes)); return false; }
+  try {
+    out.send(bytes);
+    log('-> ' + hex(bytes) + (what ? '   ' + what : ''));
+    return true;
+  } catch (e) {
+    log('SEND FAILED ' + hex(bytes) + '   ' + e.name + ': ' + e.message);
+    return false;
+  }
+}
+function lightOn(note, colour) {
+  lit.set(note, colour || 1);
+  send([LIGHT_STATUS, keyIndex(note), colour || 1], 'light on ' + noteName(note));
+  draw();
+}
+function lightOff(note) {
+  lit.delete(note);
+  send([LIGHT_STATUS, keyIndex(note), 0], 'light off ' + noteName(note));
+  draw();
+}
+function clearMyLights() {
+  Array.from(lit.keys()).forEach(lightOff);
+}
+
+/* ---------- receiving ---------- */
+function onMessage(e) {
+  const d = e.data;
+  if (!d || !d.length || d[0] >= 0xF8) return;   // skip clock and active-sensing chatter
+  const kind = d[0] & 0xF0;
+  let what = '';
+  if (kind === 0x90 && d[2] > 0) {
+    what = 'key down ' + noteName(d[1]) + ' (force ' + d[2] + ')';
+    pressed.add(d[1]);
+    $('lastKey').textContent = 'Last key: ' + noteName(d[1]);
+    $('pressNote').textContent = 'The piano is reporting key presses. Last one: ' + noteName(d[1]) + '.';
+    draw();
+    demoOnKey(d[1]);
+  } else if (kind === 0x80 || kind === 0x90) {
+    what = 'key up ' + noteName(d[1]);
+    pressed.delete(d[1]);
+    draw();
+  } else if (kind === 0xB0) {
+    what = 'control ' + d[1] + ' = ' + d[2] + (d[1] === 64 ? ' (sustain pedal)' : '');
+  } else if (d[0] === 0xF0) {
+    what = 'system message from the piano';
+  }
+  log('<- ' + hex(d) + (what ? '   ' + what : ''));
+}
+
+/* ---------- connecting ---------- */
+function refreshPorts() {
+  if (!access) return;
+  const ins = Array.from(access.inputs.values());
+  const outs = Array.from(access.outputs.values());
+  ins.forEach(p => { p.onmidimessage = onMessage; });
+
+  const sig = ins.map(p => 'i:' + p.id + p.state).concat(outs.map(p => 'o:' + p.id + p.state)).join('|');
+  const changed = sig !== portSig;
+  portSig = sig;
+
+  const sel = $('outSel');
+  const keep = out ? out.id : null;
+  sel.innerHTML = '';
+  if (!outs.length) {
+    const o = document.createElement('option');
+    o.textContent = 'No MIDI outputs found';
+    sel.appendChild(o);
+    sel.disabled = true;
+    out = null;
+  } else {
+    outs.forEach(p => {
+      const o = document.createElement('option');
+      o.value = p.id;
+      o.textContent = (p.name || 'Unnamed device') + (p.manufacturer ? ' (' + p.manufacturer + ')' : '');
+      sel.appendChild(o);
+    });
+    sel.disabled = false;
+    const pick = outs.find(p => p.id === keep) || outs.find(p => /one|piano/i.test(p.name || '')) || outs[0];
+    sel.value = pick.id;
+    out = pick;
+  }
+  document.querySelectorAll('button[data-out]').forEach(b => { b.disabled = !out; });
+  syncRunButtons();
+
+  if (changed) {
+    log('Devices now: inputs [' + (ins.map(p => p.name).join(', ') || 'none') + ']  outputs [' + (outs.map(p => p.name).join(', ') || 'none') + ']');
+  }
+  if (out) {
+    chip('chipPiano', 'Piano: ' + (out.name || 'connected'), 'good');
+    $('connNote').className = 'note' + (sysexOK ? '' : ' warn');
+    $('connNote').textContent = sysexOK
+      ? 'Connected. Go on to step 2.'
+      : 'Connected, but Chrome did not allow system messages. Single key lights can still be tested. "All lights on" and "All lights off" will not send.';
+    if (sysexOK && greeted !== out.id) {
+      greeted = out.id;
+      send(SYSEX_HELLO, 'hello message the newer ONE keyboards expect');
+    }
+  } else {
+    chip('chipPiano', ins.length ? 'Piano: can listen, cannot send' : 'Piano: not found', 'bad');
+    $('connNote').className = 'note warn';
+    $('connNote').textContent = ins.length
+      ? 'The phone can hear the piano but found nothing to send lights to.'
+      : 'Chrome allowed MIDI but sees no device. Check the piano is on, unplug the cord and plug it back in, and accept any USB prompt from Android.';
+  }
+}
+
+async function connect() {
+  if (!navigator.requestMIDIAccess) {
+    log('This browser has no Web MIDI. Use Chrome on Android.');
+    return;
+  }
+  try {
+    access = await navigator.requestMIDIAccess({ sysex: true });
+    sysexOK = true;
+    log('MIDI access granted, system messages allowed.');
+  } catch (e) {
+    log('Full MIDI access refused (' + e.name + '). Trying again without system messages.');
+    try {
+      access = await navigator.requestMIDIAccess();
+      sysexOK = false;
+      log('MIDI access granted without system messages.');
+    } catch (e2) {
+      log('MIDI access refused: ' + e2.name + ': ' + e2.message);
+      chip('chipPiano', 'Piano: permission refused', 'bad');
+      $('connNote').className = 'note warn';
+      $('connNote').textContent = 'Chrome refused MIDI access. Open the lock icon next to the address, allow MIDI devices, reload, and tap Connect again.';
+      return;
+    }
+  }
+  access.onstatechange = refreshPorts;
+  refreshPorts();
+}
+
+/* ---------- step 3: light buttons ---------- */
+let sweeping = false;
+function sweep() {
+  if (sweeping) return;
+  sweeping = true;
+  let n = 21;
+  log('Running a light up all 88 keys.');
+  const tick = () => {
+    if (n > 21) lightOff(n - 1);
+    if (n > 108 || !out) { sweeping = false; return; }
+    lightOn(n, 1);
+    n++;
+    setTimeout(tick, 70);
+  };
+  tick();
+}
+
+/* ---------- step 4: wait-for-you demo ---------- */
+const SONG = [[64,'Ma'],[62,'ry'],[60,'had'],[62,'a'],[64,'lit'],[64,'tle'],[64,'lamb']];
+let demoPos = -1;
+function renderLyric() {
+  const box = $('lyric');
+  box.innerHTML = '';
+  SONG.forEach((s, i) => {
+    const sp = document.createElement('span');
+    sp.textContent = s[1];
+    const sm = document.createElement('small');
+    sm.textContent = noteName(s[0]);
+    sp.appendChild(sm);
+    if (demoPos >= 0 && i < demoPos) sp.className = 'done';
+    if (i === demoPos) sp.className = 'now';
+    if (demoPos === SONG.length) sp.className = 'done';
+    box.appendChild(sp);
+  });
+}
+function demoStart() {
+  scanStop(false);
+  clearMyLights();
+  demoPos = 0;
+  renderLyric();
+  lightOn(SONG[0][0], 1);
+  $('demoNote').textContent = 'Play the lit key: ' + noteName(SONG[0][0]) + '.';
+  log('Follow-the-lights try-out started.');
+  syncRunButtons();
+}
+function demoStop() {
+  if (demoPos < 0 || demoPos >= SONG.length) { syncRunButtons(); return; }
+  clearMyLights();
+  demoPos = -1;
+  renderLyric();
+  $('demoNote').textContent = 'Stopped.';
+  syncRunButtons();
+}
+function demoOnKey(n) {
+  if (demoPos < 0 || demoPos >= SONG.length) return;
+  const want = SONG[demoPos][0];
+  if (n !== want) {
+    $('demoNote').textContent = 'That was ' + noteName(n) + '. The lit key is ' + noteName(want) + '.';
+    return;
+  }
+  lightOff(want);
+  demoPos++;
+  renderLyric();
+  if (demoPos >= SONG.length) {
+    $('demoNote').textContent = 'All seven notes played. The page waited for each one.';
+    log('Follow-the-lights try-out finished.');
+    syncRunButtons();
+    return;
+  }
+  const at = demoPos;
+  $('demoNote').textContent = 'Next: ' + noteName(SONG[at][0]) + '.';
+  setTimeout(() => { if (demoPos === at) lightOn(SONG[at][0], 1); }, 180);
+}
+
+/* ---------- step 5: try other light messages ---------- */
+const SCAN = [];
+for (let ch = 0; ch < 16; ch++) SCAN.push({ label: 'key pressure, channel ' + (ch + 1) + ', key number 39', on: [0xA0 | ch, 39, 1], off: [0xA0 | ch, 39, 0] });
+for (let ch = 0; ch < 16; ch++) SCAN.push({ label: 'key pressure, channel ' + (ch + 1) + ', note 60', on: [0xA0 | ch, 60, 1], off: [0xA0 | ch, 60, 0] });
+for (let ch = 0; ch < 16; ch++) SCAN.push({ label: 'note on, channel ' + (ch + 1) + ', note 60, very soft', on: [0x90 | ch, 60, 1], off: [0x80 | ch, 60, 0] });
+let scanPos = -1, scanTimer = null;
+function scanStep() {
+  if (scanPos >= 0 && scanPos < SCAN.length) send(SCAN[scanPos].off, 'off');
+  scanPos++;
+  if (scanPos >= SCAN.length || !out) {
+    scanPos = -1; scanTimer = null;
+    $('scanNow').textContent = 'Tried all 48. If nothing lit, copy the log and send it back.';
+    log('Tried all 48 light messages with no light reported.');
+    syncRunButtons();
+    return;
+  }
+  const s = SCAN[scanPos];
+  $('scanNow').textContent = 'Try ' + (scanPos + 1) + ' of ' + SCAN.length + ': ' + s.label + '  [' + hex(s.on) + ']';
+  send(s.on, 'try ' + (scanPos + 1) + ': ' + s.label);
+  scanTimer = setTimeout(scanStep, 1500);
+}
+function scanStart() {
+  demoStop();
+  clearMyLights();
+  scanPos = -1;
+  log('Trying 48 other light messages.');
+  scanStep();
+  syncRunButtons();
+}
+function scanStop(found) {
+  if (scanTimer) clearTimeout(scanTimer);
+  scanTimer = null;
+  if (scanPos >= 0 && scanPos < SCAN.length) {
+    const s = SCAN[scanPos];
+    if (found) {
+      log('*** LIGHT REPORTED on try ' + (scanPos + 1) + ': ' + s.label + '  [' + hex(s.on) + ']');
+      $('scanNow').textContent = 'Recorded: ' + s.label + '  [' + hex(s.on) + ']. Copy the log and send it back.';
+    } else {
+      $('scanNow').textContent = 'Stopped at try ' + (scanPos + 1) + '.';
+    }
+    send(s.off, 'off');
+  }
+  scanPos = -1;
+  syncRunButtons();
+}
+
+function syncRunButtons() {
+  const scanning = scanTimer !== null;
+  const demoing = demoPos >= 0 && demoPos < SONG.length;
+  $('btnScan').disabled = !out || scanning;
+  $('btnScanFound').disabled = !out || !scanning;
+  $('btnScanStop').disabled = !out || !scanning;
+  $('btnDemo').disabled = !out && !access ? true : demoing;
+  $('btnDemoStop').disabled = !demoing;
+}
+
+/* ---------- wiring ---------- */
+$('btnConnect').addEventListener('click', connect);
+$('outSel').addEventListener('change', () => {
+  if (!access) return;
+  out = access.outputs.get($('outSel').value) || null;
+  log('Sending lights to: ' + (out ? out.name : 'nothing'));
+  refreshPorts();
+});
+$('btnC').addEventListener('click', () => lightOn(MIDDLE_C, 1));
+$('btnCBlue').addEventListener('click', () => lightOn(MIDDLE_C, 2));
+$('btnCOff').addEventListener('click', () => lightOff(MIDDLE_C));
+$('btnSweep').addEventListener('click', sweep);
+$('btnAllOn').addEventListener('click', () => send(SYSEX_ALL_ON, 'all lights on'));
+$('btnAllOff').addEventListener('click', () => { lit.clear(); draw(); send(SYSEX_ALL_OFF, 'all lights off'); });
+$('btnDemo').addEventListener('click', demoStart);
+$('btnDemoStop').addEventListener('click', demoStop);
+$('btnScan').addEventListener('click', scanStart);
+$('btnScanFound').addEventListener('click', () => scanStop(true));
+$('btnScanStop').addEventListener('click', () => scanStop(false));
+$('btnRaw').addEventListener('click', () => {
+  const parts = $('rawHex').value.trim().split(/[\s,]+/).filter(Boolean);
+  const bytes = parts.map(p => parseInt(p, 16));
+  if (!bytes.length || bytes.some((b, i) => !/^[0-9a-fA-F]{1,2}$/.test(parts[i]) || b < 0 || b > 255)) {
+    log('Could not read "' + $('rawHex').value + '". Use two-digit hex bytes separated by spaces, like A2 27 01.');
+    return;
+  }
+  send(bytes, 'typed by hand');
+});
+$('btnCopy').addEventListener('click', () => {
+  const text = $('log').value;
+  const done = () => { $('copyNote').textContent = 'Log copied. Paste it into the chat.'; };
+  const manual = () => {
+    $('log').focus(); $('log').select();
+    $('copyNote').textContent = 'Could not copy automatically. The log is selected, so use Copy from the menu.';
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done).catch(manual);
+  else manual();
+});
+$('btnClear').addEventListener('click', () => { lines.length = 0; $('log').value = ''; $('copyNote').textContent = ''; });
+
+/* ---------- first paint ---------- */
+(function start() {
+  const hasMidi = !!navigator.requestMIDIAccess;
+  chip('chipMidi', 'Web MIDI: ' + (hasMidi ? 'available' : 'missing'), hasMidi ? 'good' : 'bad');
+  chip('chipSecure', 'Secure page: ' + (window.isSecureContext ? 'yes' : 'no'), window.isSecureContext ? 'good' : 'bad');
+  log('Page opened from ' + location.protocol + '//' + (location.host || '(local file)'));
+  log('Browser: ' + navigator.userAgent);
+  if (!hasMidi) {
+    $('btnConnect').disabled = true;
+    $('connNote').className = 'note warn';
+    $('connNote').textContent = window.isSecureContext
+      ? 'This browser cannot talk to MIDI devices. Open this page in Chrome on Android.'
+      : 'Chrome only allows MIDI on pages opened from an https:// address. Put this file on a web host that serves https and open it from there.';
+  }
+  renderLyric();
+  draw();
+})();
+</script>
+</body>
+</html>
